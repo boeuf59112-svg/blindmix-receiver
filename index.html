@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blind Mix · Écran public</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101521;color:#e8edf7;font:3vw system-ui,sans-serif}
+main{min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:5vw}
+h1,p{margin:0}h1{font-size:7vw;overflow-wrap:anywhere}#count{color:#58c6b3;font-size:4vw;margin:2vh 0}
+.progress{width:80%;height:1vh;background:#34415a;border-radius:20px;overflow:hidden}
+#bar{height:100%;width:0;background:#58c6b3}#scores{display:flex;gap:2vw;flex-wrap:wrap;justify-content:center;margin-top:3vh}
+.score{padding:1vw 2vw;border-radius:1vw;background:#1b2435;font-size:2.5vw}
+#status{color:#aab8cf;font-size:1.6vw;margin-top:2vh}
+</style>
+<script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+</head><body>
+<main><h1 id="round">Blind Mix</h1><p id="count">En attente</p>
+<div class="progress"><div id="bar"></div></div><div id="scores"></div><p id="status">Prêt</p></main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const channel="urn:x-cast:fr.multiblindtest.panel";
+const receiver=cast.framework.CastReceiverContext.getInstance();
+let transfer=null, parts=[], audio=null, url=null;
+let audioContext=null, stemSources=[], stemFrame=0, generation=0;
+const stems=new Map();
+function stopAudio(){
+  generation++;
+  cancelAnimationFrame(stemFrame);
+  for(const s of stemSources){try{s.stop()}catch{};try{s.disconnect()}catch{}}
+  stemSources=[];
+  if(audio){audio.pause();audio.removeAttribute("src");audio.load();audio=null}
+  if(url){URL.revokeObjectURL(url);url=null}
+  $("bar").style.width="0%";
+}
+function getContext(){
+  if(!audioContext)audioContext=new AudioContext();
+  return audioContext;
+}
+function finishStem(id){
+  if(id!==transfer||!parts.length)return;
+  const b64=parts.join("");parts=[];transfer=null;
+  const promise=(async()=>{
+    const raw=atob(b64), bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    return await getContext().decodeAudioData(bytes.buffer);
+  })().catch(()=>null);
+  stems.set(id,promise);
+}
+async function playStems(d){
+  stopAudio();
+  const job=generation;
+  try{
+    const ctx=getContext();
+    await ctx.resume();
+    const buffers=await Promise.all(d.tracks.map(t=>stems.get(t.key)||Promise.resolve(null)));
+    if(job!==generation)return;
+    if(buffers.some(b=>!b))throw Error("Piste manquante");
+    const duration=Math.min(Number(d.duration),...buffers.map(b=>b.duration));
+    if(!Number.isFinite(duration)||duration<=0)throw Error("Durée invalide");
+    const when=ctx.currentTime+.08;
+    buffers.forEach((b,i)=>{
+      const source=ctx.createBufferSource(), gain=ctx.createGain();
+      source.buffer=b;gain.gain.value=Number(d.tracks[i].gain)||0;
+      source.connect(gain);gain.connect(ctx.destination);
+      source.onended=()=>{source.disconnect();gain.disconnect()};
+      source.start(when,0,duration);stemSources.push(source);
+    });
+    $("status").textContent="Lecture en cours";
+    function tick(){
+      if(job!==generation)return;
+      const elapsed=Math.max(0,ctx.currentTime-when);
+      $("bar").style.width=Math.min(100,elapsed/duration*100)+"%";
+      if(elapsed>=duration){$("status").textContent="Lecture terminée";return}
+      stemFrame=requestAnimationFrame(tick);
+    }
+    tick();
+  }catch{if(job===generation){stopAudio();$("status").textContent="Lecture audio impossible"}}
+}
+function state(d){
+  $("round").textContent=d.name||"Blind Mix";
+  $("count").textContent=(Number(d.found)||0)+" / "+(Number(d.total)||0)+" trouvées";
+  const scores=$("scores");scores.replaceChildren();
+  for(const t of Array.isArray(d.teams)?d.teams:[]){
+    const el=document.createElement("div");el.className="score";
+    el.textContent=t.name+" · "+t.score+" pts";scores.append(el);
+  }
+}
+async function commit(id){
+  if(id!==transfer||!parts.length)return;
+  const b64=parts.join("");parts=[];transfer=null;
+  try{
+    const raw=atob(b64), bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    stopAudio();
+    url=URL.createObjectURL(new Blob([bytes],{type:"audio/wav"}));
+    const player=new Audio(url);audio=player;
+    player.ontimeupdate=()=>{
+      if(audio===player&&Number.isFinite(player.duration)&&player.duration>0)
+        $("bar").style.width=Math.min(100,player.currentTime/player.duration*100)+"%";
+    };
+    player.onended=()=>{if(audio===player){stopAudio();$("status").textContent="Lecture terminée"}};
+    await player.play();
+    if(audio===player)$("status").textContent="Lecture en cours";
+  }catch(e){$("status").textContent="Lecture audio impossible"}
+}
+receiver.addCustomMessageListener(channel,event=>{
+  let d=event.data;
+  try{if(typeof d==="string")d=JSON.parse(d)}catch{return}
+  if(!d||typeof d.type!=="string")return;
+  if(d.type==="reset"){stopAudio();transfer=null;parts=[];stems.clear()}
+  if(d.type==="state")state(d);
+  if(d.type==="stop"){transfer=null;parts=[];stopAudio();$("status").textContent="En pause"}
+  if(d.type==="begin"){stopAudio();transfer=d.id;parts=[];$("status").textContent="Préparation du mélange"}
+  if(d.type==="chunk"&&d.id===transfer&&typeof d.data==="string")parts.push(d.data);
+  if(d.type==="commit")commit(d.id);
+  if(d.type==="stemBegin"){transfer=d.id;parts=[]}
+  if(d.type==="stemChunk"&&d.id===transfer&&typeof d.data==="string")parts.push(d.data);
+  if(d.type==="stemEnd")finishStem(d.id);
+  if(d.type==="playStems"&&Array.isArray(d.tracks)&&d.tracks.length)playStems(d);
+});
+receiver.start();
+</script>
+</body></html>
