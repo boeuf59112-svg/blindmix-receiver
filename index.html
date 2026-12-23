@@ -10,12 +10,15 @@ h1,p{margin:0}h1{font-size:7vw;overflow-wrap:anywhere}#count{color:#58c6b3;font-
 .progress{width:80%;height:1vh;background:#34415a;border-radius:20px;overflow:hidden}
 #bar{height:100%;width:0;background:#58c6b3}#scores{display:flex;gap:2vw;flex-wrap:wrap;justify-content:center;margin-top:3vh}
 .score{padding:1vw 2vw;border-radius:1vw;background:#1b2435;font-size:2.5vw}
+#foundTitles{display:flex;flex-direction:column;gap:.7vh;align-items:center;margin:2vh 0;max-width:90vw}
+#foundTitles.many{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1vh 1vw}
+.foundTitle{font-size:2.7vw;color:#e8edf7;background:#1b2435;border-left:.35vw solid #58c6b3;border-radius:.5vw;padding:.5vh 1.5vw;overflow-wrap:anywhere}
 #status{color:#aab8cf;font-size:1.6vw;margin-top:2vh}
 </style>
 <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 </head><body>
 <main><h1 id="round">Blind Mix</h1><p id="count">En attente</p>
-<div class="progress"><div id="bar"></div></div><div id="scores"></div><p id="status">Prêt</p></main>
+<div class="progress"><div id="bar"></div></div><div id="foundTitles"></div><div id="scores"></div><p id="status">Prêt</p></main>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -80,6 +83,12 @@ async function playStems(d){
 function state(d){
   $("round").textContent=d.name||"Blind Mix";
   $("count").textContent=(Number(d.found)||0)+" / "+(Number(d.total)||0)+" trouvées";
+  const found=$("foundTitles");found.replaceChildren();
+  found.classList.toggle("many",Array.isArray(d.foundTitles)&&d.foundTitles.length>4);
+  for(const title of Array.isArray(d.foundTitles)?d.foundTitles:[]){
+    const el=document.createElement("div");el.className="foundTitle";
+    el.textContent="✓ "+String(title);found.append(el);
+  }
   const scores=$("scores");scores.replaceChildren();
   for(const t of Array.isArray(d.teams)?d.teams:[]){
     const el=document.createElement("div");el.className="score";
